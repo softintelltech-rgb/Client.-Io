@@ -14,6 +14,13 @@ import edge_tts
 from google import genai
 from google.genai import types
 
+try:
+    import static_ffmpeg
+
+    static_ffmpeg.add_paths()
+except Exception:
+    pass
+
 # ==============================================================================
 # AYURMED-SINGULARITY v5.0 — Hugging Face Spaces (Streamlit Edition)
 # Features:
@@ -289,8 +296,8 @@ with st.sidebar:
     st.subheader("3. Quick Media Studio")
     media_topic = st.text_input("Topic for Diagram / MP4 Video", placeholder="e.g. Respiratory System, Samanya Vishesha")
     col_a, col_b = st.columns(2)
-    gen_img_btn = col_a.button("🖼️ Diagram", use_container_width=True)
-    gen_vid_btn = col_b.button("🎬 2-Min MP4", use_container_width=True)
+    gen_img_btn = col_a.button("🖼️ Diagram", width="stretch")
+    gen_vid_btn = col_b.button("🎬 2-Min MP4", width="stretch")
 
 if not api_key:
     st.warning("👈 Sidebar mein apni free **Gemini API Key** (`aistudio.google.com`) daalo — turant start ho jayega!")
@@ -315,7 +322,7 @@ if gen_img_btn and media_topic.strip():
             ok = generate_portrait_image(client, img_prompt, cached_img)
             if not ok:
                 make_fallback_dark_plate(media_topic.upper(), [f"Topic: {media_topic}", "NCISM BAMS 1st Prof High-Yield Visual"], cached_img)
-        st.image(str(cached_img), caption=f"Portrait Diagram: {media_topic}", use_container_width=True)
+        st.image(str(cached_img), caption=f"Portrait Diagram: {media_topic}", width="stretch")
         st.download_button("⬇️ Download Diagram (PNG)", cached_img.read_bytes(), file_name=f"{media_topic.replace(' ', '_')}_diagram.png")
 
 if gen_vid_btn and media_topic.strip():
@@ -323,9 +330,10 @@ if gen_vid_btn and media_topic.strip():
     cached_mp4 = CACHE_DIR / f"{topic_key}.mp4"
     with st.spinner(f"Building 6-Pillar Custom MP4 Explainer for '{media_topic}' ({lang_mode})..."):
         if not cached_mp4.exists():
-            rag_hits = search_vectordb(media_topic, top_k=5)
-            rag_ctx = "\n".join(f"[{fn} p.{pg}]: {txt}" for fn, pg, txt in rag_hits)
-            plan_prompt = f"""Create a structured JSON plan for a 90-second 3-scene 6-Pillar dark-void medical explainer video on '{media_topic}' for {student_name} in {lang_mode} (NCISM BAMS 1st Prof).
+            try:
+                rag_hits = search_vectordb(media_topic, top_k=5)
+                rag_ctx = "\n".join(f"[{fn} p.{pg}]: {txt}" for fn, pg, txt in rag_hits)
+                plan_prompt = f"""Create a structured JSON plan for a 90-second 3-scene 6-Pillar dark-void medical explainer video on '{media_topic}' for {student_name} in {lang_mode} (NCISM BAMS 1st Prof).
 Textbook Context:
 {rag_ctx}
 
@@ -338,38 +346,50 @@ Return STRICT JSON only:
     {{"title": "SHORT TITLE 3", "callout": "Key exam takeaway 3", "image_prompt": "..."}}
   ]
 }}"""
-            plan_resp = client.models.generate_content(
-                model=model_choice,
-                contents=plan_prompt,
-                config=types.GenerateContentConfig(response_mime_type="application/json"),
-            )
-            plan = json.loads(plan_resp.text)
-            script = plan.get("narration_script", f"Namaste {student_name}! Aaj hum {media_topic} ko detail mein samjhenge.")
-            scenes = plan.get("scenes", [])[:3]
-            while len(scenes) < 3:
-                scenes.append({"title": media_topic.upper(), "callout": "NCISM High-Yield Exam Summary", "image_prompt": f"Medical diagram of {media_topic} on dark #0B1018 background, 9:16 portrait"})
-
-            with tempfile.TemporaryDirectory() as tmp:
-                tmp_p = Path(tmp)
-                voice = "hi-IN-MadhurNeural" if lang_mode in ("Hinglish", "Hindi", "Sanskrit") else "en-IN-PrabhatNeural"
-                audio_file = tmp_p / "vo.mp3"
-                asyncio.run(synth_edge_tts(script, voice, audio_file))
-
-                plate_paths = []
-                for i, sc in enumerate(scenes):
-                    pp = tmp_p / f"plate_{i}.png"
-                    ok = generate_portrait_image(client, sc["image_prompt"], pp)
-                    if not ok:
-                        make_fallback_dark_plate(sc["title"], [sc["callout"], media_topic], pp)
-                    plate_paths.append(pp)
-
-                render_6pillar_mp4(
-                    plate_paths,
-                    [s["title"] for s in scenes],
-                    [s["callout"] for s in scenes],
-                    audio_file,
-                    cached_mp4,
+                plan_resp = client.models.generate_content(
+                    model=model_choice,
+                    contents=plan_prompt,
+                    config=types.GenerateContentConfig(response_mime_type="application/json"),
                 )
+                plan = json.loads(plan_resp.text)
+                script = plan.get("narration_script", f"Namaste {student_name}! Aaj hum {media_topic} ko detail mein samjhenge.")
+                scenes = plan.get("scenes", [])[:3]
+                while len(scenes) < 3:
+                    scenes.append({"title": media_topic.upper(), "callout": "NCISM High-Yield Exam Summary", "image_prompt": f"Medical diagram of {media_topic} on dark #0B1018 background, 9:16 portrait"})
+
+                with tempfile.TemporaryDirectory() as tmp:
+                    tmp_p = Path(tmp)
+                    voice = "hi-IN-MadhurNeural" if lang_mode in ("Hinglish", "Hindi", "Sanskrit") else "en-IN-PrabhatNeural"
+                    audio_file = tmp_p / "vo.mp3"
+                    asyncio.run(synth_edge_tts(script, voice, audio_file))
+
+                    plate_paths = []
+                    for i, sc in enumerate(scenes):
+                        pp = tmp_p / f"plate_{i}.png"
+                        ok = generate_portrait_image(client, sc["image_prompt"], pp)
+                        if not ok:
+                            make_fallback_dark_plate(sc["title"], [sc["callout"], media_topic], pp)
+                        plate_paths.append(pp)
+
+                    render_6pillar_mp4(
+                        plate_paths,
+                        [s["title"] for s in scenes],
+                        [s["callout"] for s in scenes],
+                        audio_file,
+                        cached_mp4,
+                    )
+            except genai.errors.APIError as api_err:
+                status = getattr(api_err, "code", None)
+                if status == 503:
+                    st.error("⚠️ Gemini model busy hai (503 high demand). Thodi der baad '🎬 2-Min MP4' dobara dabao.")
+                elif status == 429:
+                    st.error("⚠️ Free quota hit ho gaya (429). Thoda ruk ke dobara try karo.")
+                else:
+                    st.error(f"⚠️ Video plan generate nahi hua (API error {status}). Dobara try karo.")
+            except FileNotFoundError as ff_err:
+                st.error(f"⚠️ Video renderer missing: {ff_err}. App ko restart karo (Manage app → Reboot).")
+            except Exception:
+                st.error("⚠️ Video ban nahi paya. Dobara try karo ya dusra topic choose karo.")
 
         st.video(str(cached_mp4))
         st.download_button("⬇️ Download MP4 Explainer", cached_mp4.read_bytes(), file_name=f"{media_topic.replace(' ', '_')}_explainer.mp4")
