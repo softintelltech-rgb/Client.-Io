@@ -14,13 +14,30 @@ import edge_tts
 from google import genai
 from google.genai import types
 
+import sys
+
+FFMPEG_EXE = "ffmpeg"
+FFPROBE_EXE = "ffprobe"
+FFMPEG_SETUP_ERROR = None
 try:
     from static_ffmpeg import run as static_ffmpeg_run
 
-    _ffmpeg_exe, _ffprobe_exe = static_ffmpeg_run.get_or_fetch_platform_executables_else_raise()
-    os.environ["PATH"] = os.path.dirname(_ffmpeg_exe) + os.pathsep + os.environ.get("PATH", "")
-except Exception:
-    pass
+    FFMPEG_EXE, FFPROBE_EXE = static_ffmpeg_run.get_or_fetch_platform_executables_else_raise()
+    os.environ["PATH"] = os.path.dirname(FFMPEG_EXE) + os.pathsep + os.environ.get("PATH", "")
+except Exception as setup_err:
+    FFMPEG_SETUP_ERROR = f"static-ffmpeg setup failed: {type(setup_err).__name__}: {setup_err}"
+    print(FFMPEG_SETUP_ERROR, file=sys.stderr)
+
+if not os.path.exists(FFMPEG_EXE) or not os.path.exists(FFPROBE_EXE):
+    try:
+        import imageio_ffmpeg
+
+        FFMPEG_EXE = imageio_ffmpeg.get_ffmpeg_exe()
+        FFPROBE_EXE = "ffprobe"
+        os.environ["PATH"] = os.path.dirname(FFMPEG_EXE) + os.pathsep + os.environ.get("PATH", "")
+        print(f"Using imageio-ffmpeg fallback: {FFMPEG_EXE}", file=sys.stderr)
+    except Exception as imgio_err:
+        print(f"imageio-ffmpeg fallback failed: {type(imgio_err).__name__}: {imgio_err}", file=sys.stderr)
 
 # ==============================================================================
 # AYURMED-SINGULARITY v5.0 — Hugging Face Spaces (Streamlit Edition)
@@ -175,11 +192,19 @@ async def synth_edge_tts(text: str, voice: str, out_mp3: Path):
 
 
 def render_6pillar_mp4(plates: list[Path], scene_titles: list[str], callouts: list[str], audio_path: Path, out_mp4: Path):
-    probe = subprocess.check_output([
-        "ffprobe", "-v", "error", "-show_entries", "format=duration",
-        "-of", "default=noprint_wrappers=1:nokey=1", str(audio_path)
-    ]).decode().strip()
-    duration = float(probe)
+    try:
+        probe = subprocess.check_output([
+            FFPROBE_EXE, "-v", "error", "-show_entries", "format=duration",
+            "-of", "default=noprint_wrappers=1:nokey=1", str(audio_path)
+        ]).decode().strip()
+        duration = float(probe)
+    except Exception:
+        try:
+            from mutagen.mp3 import MP3
+
+            duration = MP3(str(audio_path)).info.length
+        except Exception:
+            duration = 90.0
     fps = 24
     W, H = 720, 1280
     total_frames = max(1, int(round(duration * fps)))
@@ -196,7 +221,7 @@ def render_6pillar_mp4(plates: list[Path], scene_titles: list[str], callouts: li
 
     n_scenes = len(loaded)
     cmd = [
-        "ffmpeg", "-y",
+        FFMPEG_EXE, "-y",
         "-f", "rawvideo", "-vcodec", "rawvideo",
         "-s", f"{W}x{H}", "-pix_fmt", "rgb24", "-r", str(fps),
         "-i", "-", "-i", str(audio_path),
@@ -388,7 +413,8 @@ Return STRICT JSON only:
                 else:
                     st.error(f"⚠️ Video plan generate nahi hua (API error {status}). Dobara try karo.")
             except FileNotFoundError as ff_err:
-                st.error(f"⚠️ Video renderer missing: {ff_err}. App ko restart karo (Manage app → Reboot).")
+                detail = FFMPEG_SETUP_ERROR or "no bundled binaries found"
+                st.error(f"⚠️ Video renderer missing ({detail}): {ff_err}. Dobara try karo.")
             except Exception:
                 st.error("⚠️ Video ban nahi paya. Dobara try karo ya dusra topic choose karo.")
 
