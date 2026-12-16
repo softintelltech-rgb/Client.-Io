@@ -15,9 +15,10 @@ from google import genai
 from google.genai import types
 
 try:
-    import static_ffmpeg
+    from static_ffmpeg import run as static_ffmpeg_run
 
-    static_ffmpeg.add_paths()
+    _ffmpeg_exe, _ffprobe_exe = static_ffmpeg_run.get_or_fetch_platform_executables_else_raise()
+    os.environ["PATH"] = os.path.dirname(_ffmpeg_exe) + os.pathsep + os.environ.get("PATH", "")
 except Exception:
     pass
 
@@ -391,8 +392,9 @@ Return STRICT JSON only:
             except Exception:
                 st.error("⚠️ Video ban nahi paya. Dobara try karo ya dusra topic choose karo.")
 
-        st.video(str(cached_mp4))
-        st.download_button("⬇️ Download MP4 Explainer", cached_mp4.read_bytes(), file_name=f"{media_topic.replace(' ', '_')}_explainer.mp4")
+        if cached_mp4.exists():
+            st.video(str(cached_mp4))
+            st.download_button("⬇️ Download MP4 Explainer", cached_mp4.read_bytes(), file_name=f"{media_topic.replace(' ', '_')}_explainer.mp4")
 
 # ------------------------------------------------------------------------------
 # Main Chat Interface
