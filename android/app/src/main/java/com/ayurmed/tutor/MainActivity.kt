@@ -16,7 +16,7 @@ class MainActivity : AppCompatActivity() {
          * The deployed Streamlit app URL (e.g. your Hugging Face Space).
          * Change this once, rebuild, and the APK points at your app.
          */
-        const val APP_URL = "https://YOUR-SPACE-URL.hf.space"
+        const val APP_URL = "https://client-io-pfi4jkc6zn7vfbek8pjwmc.streamlit.app"
     }
 
     private lateinit var webView: WebView

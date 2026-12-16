@@ -274,9 +274,9 @@ with st.sidebar:
 
     model_choice = st.selectbox(
         "Reasoning Model",
-        ["gemini-2.5-pro", "gemini-2.5-flash"],
+        ["gemini-3.8-flash", "gemini-3.5-flash-lite"],
         index=0,
-        help="gemini-2.5-pro = Highest Reasoning | gemini-2.5-flash = Fastest",
+        help="gemini-3.8-flash = Latest & Strongest | gemini-3.5-flash-lite = Fastest & Cheapest",
     )
 
     st.divider()
