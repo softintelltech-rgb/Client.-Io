@@ -266,6 +266,12 @@ with st.sidebar:
     )
     api_key = user_api_key.strip() or os.environ.get("GEMINI_API_KEY", "").strip()
 
+    if user_api_key.strip() and not user_api_key.strip().startswith("AIza"):
+        st.error(
+            "❌ Yeh Gemini API key nahi lagti — valid key **AIza** se start hoti hai. "
+            "[aistudio.google.com/apikey](https://aistudio.google.com/apikey) pe jaakar nayi 'Create API key' lo."
+        )
+
     model_choice = st.selectbox(
         "Reasoning Model",
         ["gemini-2.5-pro", "gemini-2.5-flash"],
@@ -400,12 +406,28 @@ if prompt := st.chat_input("Koi bhi BAMS 1st Prof topic, shloka, PYQ, ya doubt p
                 f"Recent Chat:\n{history_text}\n\n"
                 f"Current Student Query: {prompt}"
             )
-            resp = client.models.generate_content(
-                model=model_choice,
-                contents=full_prompt,
-                config=types.GenerateContentConfig(system_instruction=SYSTEM_PROMPT),
-            )
-            answer = resp.text
+            try:
+                resp = client.models.generate_content(
+                    model=model_choice,
+                    contents=full_prompt,
+                    config=types.GenerateContentConfig(system_instruction=SYSTEM_PROMPT),
+                )
+                answer = resp.text
+            except genai.errors.APIError as api_err:
+                status = getattr(api_err, "code", None)
+                if status == 400:
+                    answer = (
+                        "⚠️ **Gemini API rejected the request (400).** Sabse common reason: "
+                        "sidebar wali API key invalid hai. Valid key **AIza** se start hoti hai — "
+                        "[aistudio.google.com/apikey](https://aistudio.google.com/apikey) se nayi key lo aur sidebar mein daalo."
+                    )
+                elif status == 429:
+                    answer = (
+                        "⚠️ **Free quota hit ho gaya (429).** Thoda ruk ke dobara try karo, "
+                        "ya apni dusri free key daalo. Free tier mein rate limits hoti hain."
+                    )
+                else:
+                    answer = f"⚠️ **Gemini API error ({status}).** Thodi der baad retry karo."
             st.markdown(answer)
             if hits:
                 with st.expander(f"📚 Grounded Sources ({len(hits)} Vector DB chunks)"):
