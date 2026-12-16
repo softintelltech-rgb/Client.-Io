@@ -134,36 +134,44 @@ def load_font(size: int, bold: bool = True):
     return ImageFont.load_default()
 
 
+IMAGE_MODEL_CANDIDATES = [
+    ("gemini-3.8-flash-image", "content"),
+    ("gemini-2.5-flash-image", "content"),
+    ("imagen-4.0-generate-001", "imagen"),
+    ("imagen-3.0-generate-002", "imagen"),
+    ("gemini-2.0-flash-exp-image-generation", "content"),
+]
+
+
 def generate_portrait_image(client: genai.Client, prompt: str, out_path: Path) -> bool:
-    try:
-        resp = client.models.generate_images(
-            model="imagen-3.0-generate-002",
-            prompt=prompt,
-            config=types.GenerateImagesConfig(
-                number_of_images=1,
-                aspect_ratio="9:16",
-                output_mime_type="image/png",
-            ),
-        )
-        if resp.generated_images:
-            img_bytes = resp.generated_images[0].image.image_bytes
-            out_path.write_bytes(img_bytes)
-            return True
-    except Exception:
-        pass
-    # Fallback: try Gemini native image generation model if Imagen quota unavailable
-    try:
-        resp = client.models.generate_content(
-            model="gemini-2.0-flash-exp-image-generation",
-            contents=prompt,
-            config=types.GenerateContentConfig(response_modalities=["IMAGE"]),
-        )
-        for part in resp.candidates[0].content.parts:
-            if part.inline_data and part.inline_data.data:
-                out_path.write_bytes(part.inline_data.data)
-                return True
-    except Exception:
-        pass
+    for model_name, kind in IMAGE_MODEL_CANDIDATES:
+        try:
+            if kind == "imagen":
+                resp = client.models.generate_images(
+                    model=model_name,
+                    prompt=prompt,
+                    config=types.GenerateImagesConfig(
+                        number_of_images=1,
+                        aspect_ratio="9:16",
+                        output_mime_type="image/png",
+                    ),
+                )
+                if resp.generated_images:
+                    img_bytes = resp.generated_images[0].image.image_bytes
+                    out_path.write_bytes(img_bytes)
+                    return True
+            else:
+                resp = client.models.generate_content(
+                    model=model_name,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(response_modalities=["IMAGE"]),
+                )
+                for part in resp.candidates[0].content.parts:
+                    if part.inline_data and part.inline_data.data:
+                        out_path.write_bytes(part.inline_data.data)
+                        return True
+        except Exception:
+            continue
     return False
 
 
@@ -184,6 +192,84 @@ def make_fallback_dark_plate(title: str, bullets: list[str], out_path: Path):
             d.text((78, y + 58), b[46:94], font=f_b, fill=(203, 213, 225))
         y += 150
     img.save(out_path)
+
+
+def plan_diagram_outline(client: genai.Client, model: str, topic: str, rag_ctx: str) -> dict:
+    plan_prompt = f"""Create a compact NCISM BAMS 1st Prof exam flowchart outline for '{topic}'.
+Textbook Context:
+{rag_ctx}
+
+Return STRICT JSON only:
+{{
+  "title": "SHORT TITLE (max 26 chars)",
+  "sections": [
+    {{"heading": "SECTION HEADING (max 30 chars)", "points": ["point (max 60 chars)", "point", "point"]}},
+    {{"heading": "SECTION HEADING", "points": ["point", "point"]}}
+  ]
+}}
+Rules: 2-4 sections, 2-4 points per section, high-yield exam content only, no markdown."""
+    resp = client.models.generate_content(
+        model=model,
+        contents=plan_prompt,
+        config=types.GenerateContentConfig(response_mime_type="application/json"),
+    )
+    return json.loads(resp.text)
+
+
+def draw_diagram_plate(title: str, sections: list, out_path: Path):
+    W, H = 720, 1280
+    img = Image.new("RGB", (W, H), (11, 16, 24))
+    d = ImageDraw.Draw(img)
+    f_title = load_font(34, True)
+    f_head = load_font(23, True)
+    f_pt = load_font(19, False)
+    f_tag = load_font(14, True)
+
+    d.rectangle([22, 60, W - 22, 150], fill=(16, 26, 40), outline=(255, 255, 255), width=2)
+    tw = d.textlength(title[:26], font=f_title)
+    d.text(((W - tw) / 2, 84), title[:26], font=f_title, fill=(52, 211, 153))
+
+    sections = [s for s in sections if isinstance(s, dict) and s.get("heading")][:4] or [{"heading": title, "points": ["High-yield NCISM summary"]}]
+    n = len(sections)
+    sec_h = min(250, (H - 300) // n)
+    y = 190
+    for idx, sec in enumerate(sections):
+        head = str(sec.get("heading", ""))[:30]
+        d.rounded_rectangle([30, y, W - 30, y + sec_h - 24], radius=14, fill=(18, 29, 44), outline=(16, 185, 129), width=2)
+        chip_w = max(140, int(d.textlength(head, font=f_head)) + 32)
+        d.rounded_rectangle([48, y + 16, 48 + chip_w, y + 60], radius=10, fill=(16, 185, 129))
+        d.text((64, y + 24), head, font=f_head, fill=(11, 16, 24))
+        py = y + 76
+        for pt in [str(p) for p in sec.get("points", [])][:4]:
+            d.ellipse([60, py + 9, 68, py + 17], fill=(52, 211, 153))
+            d.text((82, py), pt[:52], font=f_pt, fill=(255, 255, 255))
+            if len(pt) > 52:
+                d.text((82, py + 26), pt[52:104], font=f_pt, fill=(203, 213, 225))
+            py += 48
+        y += sec_h
+        if idx < n - 1:
+            d.polygon([(W // 2 - 9, y + 2), (W // 2 + 9, y + 2), (W // 2, y + 18)], fill=(16, 185, 129))
+
+    d.rounded_rectangle([20, H - 88, W - 20, H - 44], radius=10, outline=(52, 211, 153), width=2)
+    tag = "AYURMED NCISM EXAM FLOWCHART"
+    tw2 = d.textlength(tag, font=f_tag)
+    d.text(((W - tw2) / 2, H - 76), tag, font=f_tag, fill=(167, 243, 208))
+    img.save(out_path)
+
+
+def make_quality_diagram(client: genai.Client, model: str, topic: str, out_path: Path) -> bool:
+    try:
+        rag_hits = search_vectordb(topic, top_k=5)
+        rag_ctx = "\n".join(f"[{fn} p.{pg}]: {txt}" for fn, pg, txt in rag_hits) or "(no local hits)"
+        outline = plan_diagram_outline(client, model, topic, rag_ctx)
+        title = str(outline.get("title") or topic)
+        sections = outline.get("sections", [])
+        if not sections:
+            return False
+        draw_diagram_plate(title, sections, out_path)
+        return True
+    except Exception:
+        return False
 
 
 async def synth_edge_tts(text: str, voice: str, out_mp3: Path):
@@ -347,6 +433,8 @@ if gen_img_btn and media_topic.strip():
             )
             ok = generate_portrait_image(client, img_prompt, cached_img)
             if not ok:
+                ok = make_quality_diagram(client, model_choice, media_topic, cached_img)
+            if not ok:
                 make_fallback_dark_plate(media_topic.upper(), [f"Topic: {media_topic}", "NCISM BAMS 1st Prof High-Yield Visual"], cached_img)
         st.image(str(cached_img), caption=f"Portrait Diagram: {media_topic}", width="stretch")
         st.download_button("⬇️ Download Diagram (PNG)", cached_img.read_bytes(), file_name=f"{media_topic.replace(' ', '_')}_diagram.png")
@@ -393,6 +481,8 @@ Return STRICT JSON only:
                     for i, sc in enumerate(scenes):
                         pp = tmp_p / f"plate_{i}.png"
                         ok = generate_portrait_image(client, sc["image_prompt"], pp)
+                        if not ok:
+                            ok = make_quality_diagram(client, model_choice, f"{media_topic} - {sc['title']}: {sc['callout']}", pp)
                         if not ok:
                             make_fallback_dark_plate(sc["title"], [sc["callout"], media_topic], pp)
                         plate_paths.append(pp)
